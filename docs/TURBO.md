@@ -1,12 +1,12 @@
 # Turbo 使用及实现说明
 
-版本：0.2.0-beta.6。用于一次处理多个视频，优先减少 GPU 等待和重复模型加载。
+版本：0.3.0。用于一次处理多个视频，优先减少 GPU 等待和重复模型加载。
 
 ## 使用
 
 双击项目目录的 `start_gui.bat` 或 `start_gui.pyw`。基本设置勾选 Turbo，高级参数的音频预取默认 2。项目目录中的个人 `config.json` 保留原有设置，公开 `config.json.example` 默认关闭。
 
-CLI 的 `--turbo`、`--no_turbo` 覆盖配置。`--audio_prefetch 1`～`4` 控制预取数量。GUI 当前值会直接传给 CLI，未保存的修改也会生效。Google Cloud Speech 保留普通处理方式，Turbo 不对 Cloud Speech 并行。
+CLI 的 `--turbo`、`--no_turbo` 覆盖配置。`--audio_prefetch 1`～`4` 控制预取数量。GUI 当前值会直接传给 CLI，未保存的修改也会生效。0.3.0 已移除 Google Cloud Speech，所有视频任务均使用本地 Whisper，均可启用 Turbo。
 
 ## 流程
 

@@ -26,11 +26,7 @@ class GeminiProvider:
             from google.genai import types
             options = types.HttpOptions(timeout=max(1, int(timeout * 1000)),
                                         retry_options=types.HttpRetryOptions(attempts=1))
-            if config.vertex:
-                client = genai.Client(vertexai=True, project=config.project,
-                                      location=config.location, http_options=options)
-            else:
-                client = genai.Client(vertexai=False, api_key=config.api_key(), http_options=options)
+            client = genai.Client(vertexai=False, api_key=config.api_key(), http_options=options)
         self.client = client
 
     def translate_lines(self, lines, source_language="auto", target_language="zh-CN"):

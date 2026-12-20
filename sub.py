@@ -97,36 +97,6 @@ def segment_words(words: List[Dict], max_chars: int, max_dur: float, gap: float,
     flush()
     return segments
 
-def run_google_stt(gcs_uri: str, lang: str, timeout: float, max_chars: int, max_dur: float, gap: float,
-                   project="") -> List[Dict]:
-    from google.cloud import speech_v1 as speech
-    import google.auth
-
-    print(f"   Waiting for Google STT (may take a while)...")
-    credentials, _ = google.auth.default(quota_project_id=project or None)
-    client = speech.SpeechClient(credentials=credentials)
-    audio = speech.RecognitionAudio(uri=gcs_uri)
-    config = speech.RecognitionConfig(
-        language_code=lang,
-        enable_automatic_punctuation=True,
-        enable_word_time_offsets=True,
-        model="latest_long",
-        encoding=speech.RecognitionConfig.AudioEncoding.LINEAR16,
-        sample_rate_hertz=16000,
-        audio_channel_count=1,
-    )
-    op = client.long_running_recognize(config=config, audio=audio)
-    resp = op.result(timeout=int(timeout * 3600))
-    words = []
-    for result in resp.results:
-        if not result.alternatives: continue
-        alt = result.alternatives[0]
-        for w in alt.words:
-            words.append({"word": w.word, "start": w.start_time.total_seconds(), "end": w.end_time.total_seconds()})
-    if not words: raise RuntimeError("No words returned from Google STT")
-    
-    return segment_words(words, max_chars=max_chars, max_dur=max_dur, gap=gap, language=lang)
-
 def normalized_phrase(text: str) -> str:
     return text.strip().strip("。.!！?？…・-—~～").casefold()
 
@@ -206,16 +176,10 @@ def non_negative_float(value: str) -> float:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--method", choices=["google", "local"], default="google")
+    ap.add_argument("--method", choices=["local"], default="local")
     ap.add_argument("--input", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--lang", default="ja-JP")
     ap.add_argument("--source_language", default="ja")
-    ap.add_argument("--project", default="")
-    ap.add_argument("--timeout_hours", type=positive_float, default=3.0)
-    ap.add_argument("--max_chars", type=positive_int, default=25)
-    ap.add_argument("--max_duration", type=positive_float, default=6.0)
-    ap.add_argument("--gap", type=non_negative_float, default=0.5)
     ap.add_argument("--model_size", default="large-v3")
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--compute_type", default="float16")
@@ -226,21 +190,17 @@ def main():
 
     print(f"   [sub.py] Starting... Input: {args.input}")
 
-    if args.method == "google":
-        segments = run_google_stt(args.input, args.lang, args.timeout_hours, args.max_chars, args.max_duration, args.gap, args.project)
-        write_srt(segments, args.out)
-    else:
-        run_local_whisper_and_save(
-            args.input,
-            args.out,
-            args.model_size,
-            args.device,
-            args.compute_type,
-            args.hallucination_filter,
-            args.dedupe_window_seconds,
-            args.initial_prompt,
-            args.source_language,
-        )
+    run_local_whisper_and_save(
+        args.input,
+        args.out,
+        args.model_size,
+        args.device,
+        args.compute_type,
+        args.hallucination_filter,
+        args.dedupe_window_seconds,
+        args.initial_prompt,
+        args.source_language,
+    )
 
 if __name__ == "__main__":
     main()

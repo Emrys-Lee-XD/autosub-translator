@@ -1,5 +1,13 @@
 # 更新记录
 
+## 0.3.0 — 2026-12-20
+
+- **切换为纯 API Key 架构**：移除 Google Cloud Speech、GCS 存储桶上传与 Vertex AI 支持（旧版完整冻结保留于 `legacy/gcp-v0.2` 分支及 `v0.2.0-beta.6` 标签，不再更新）。
+- **新增 OpenAI 兼容服务商快捷预设**：GUI“翻译 API”页签新增“服务商预设”并置入“翻译模型”，内置 OpenAI、DeepSeek、通义千问（DashScope）、OpenRouter、Ollama（本地无认证）及自定义服务一键填充。
+- **精简依赖与配置**：移除 `requirements-cloud.txt`、`tests/test_google_dependencies.py` 以及 `constraints-windows-py313.txt` 中的 Cloud/gRPC 锁定项；`config.json` 移除 GCP/Vertex 字段，并自动兼容忽略旧版残留空字段。
+- **增强安全脱敏**：日志脱敏自动覆盖 `DEEPSEEK_API_KEY`、`DASHSCOPE_API_KEY`、`OPENROUTER_API_KEY` 与 `OPENAI_API_KEY` 等常用变量。
+- **Turbo 全面可用**：取消云端识别限制，所有视频批处理任务均可直接启用本地 Whisper Turbo 流水线。
+
 ## 0.2.0-beta.6 — 2026-11-11
 
 - 支持 SRT 的点号毫秒及更多字幕编码，编码有歧义时提示选择；GUI 和 CLI 均可显式指定编码，并保留原始字幕。

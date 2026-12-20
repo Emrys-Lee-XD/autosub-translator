@@ -8,7 +8,7 @@ from pathlib import Path
 
 import main as core
 from language_config import (identity, output_identity, output_path, source_path,
-                             stt_identity, translation_identity, SPEECH_CODES)
+                             stt_identity, translation_identity)
 from translation_config import TranslationConfig, redact
 from pipeline import file_sha256, source_ready, valid_translation, cached_translations, render_translations
 from srt_utils import read_srt
@@ -221,27 +221,14 @@ class PipelineJob:
 
     def recognize(self):
         args = self.args
-        if args.stt_mode == "cloud":
-            obj = f"autosub/{self.job_id}/{uuid.uuid4().hex}/{self.inp.stem}.stt.wav"
-            uri = f"gs://{args.bucket}/{obj}"
-            core.gcs_upload(args.bucket, obj, self.wav)
-            try:
-                code = args.cloud_language_code or SPEECH_CODES.get(args.source_language, args.source_language)
-                core.run([core.sys.executable, "sub.py", "--method", "google", "--input", uri,
-                          "--out", str(self.source_tmp), "--lang", code, "--project", args.project,
-                          "--source_language", args.source_language, "--timeout_hours", str(args.stt_timeout_hours)],
-                         cwd=self.script_dir, timeout_seconds=int(args.stt_timeout_hours * 3600) + 600)
-            finally:
-                core.gcs_delete(args.bucket, obj)
-        else:
-            cmd = [core.sys.executable, "sub.py", "--method", "local", "--input", str(self.wav),
-                   "--out", str(self.source_tmp), "--source_language", args.source_language,
-                   "--model_size", args.whisper_model, "--device", args.device,
-                   "--compute_type", args.compute_type, "--hallucination_filter", args.hallucination_filter,
-                   "--dedupe_window_seconds", str(args.dedupe_window_seconds)]
-            if args.initial_prompt:
-                cmd += ["--initial_prompt", args.initial_prompt]
-            core.run(cmd, cwd=self.script_dir, timeout_seconds=args.local_stt_timeout_minutes * 60 or None)
+        cmd = [core.sys.executable, "sub.py", "--method", "local", "--input", str(self.wav),
+               "--out", str(self.source_tmp), "--source_language", args.source_language,
+               "--model_size", args.whisper_model, "--device", args.device,
+               "--compute_type", args.compute_type, "--hallucination_filter", args.hallucination_filter,
+               "--dedupe_window_seconds", str(args.dedupe_window_seconds)]
+        if args.initial_prompt:
+            cmd += ["--initial_prompt", args.initial_prompt]
+        core.run(cmd, cwd=self.script_dir, timeout_seconds=args.local_stt_timeout_minutes * 60 or None)
 
     def commit_source(self):
         self.ensure_unchanged()

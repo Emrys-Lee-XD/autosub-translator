@@ -32,11 +32,10 @@ class Gemini38MigrationTests(unittest.TestCase):
     def test_old_gui_default_is_upgraded_without_losing_other_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
-            original = {"model": "gemini-3.1-flash-lite", "project": "my-project", "batch": "10"}
+            original = {"model": "gemini-3.1-flash-lite", "batch": "10"}
             path.write_text(json.dumps(original))
             settings = gui_support.load_settings(path)
             self.assertEqual(settings["model"], DEFAULT_MODEL)
-            self.assertEqual(settings["project"], "my-project")
             self.assertEqual(settings["batch"], "10")
             self.assertEqual(json.loads(path.read_text()), original)
             path.write_text(json.dumps({"model": "custom-model"}))
@@ -48,7 +47,7 @@ class Gemini38MigrationTests(unittest.TestCase):
             source.write_bytes(b"synthetic")
             command, env = gui_support.build_command({"input": str(source)}, True)
             self.assertIn("--model=gemini-3.8-flash", command)
-            for cmd in (command, [sys.executable, str(ROOT / "main.py"), str(source), "--project", "test", "--stt_mode", "local", "--dry_run"]):
+            for cmd in (command, [sys.executable, str(ROOT / "main.py"), str(source), "--dry_run"]):
                 result = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", timeout=30)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("--model gemini-3.8-flash", result.stdout)

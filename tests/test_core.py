@@ -203,7 +203,7 @@ class WhisperFilterTests(unittest.TestCase):
 
 
 class DryRunTests(unittest.TestCase):
-    def test_cloud_dry_run_has_no_filesystem_side_effects(self):
+    def test_local_dry_run_has_no_filesystem_side_effects(self):
         with tempfile.TemporaryDirectory() as tmp:
             video = Path(tmp) / "sample.mp4"
             video.write_bytes(b"not-a-real-video")
@@ -212,9 +212,6 @@ class DryRunTests(unittest.TestCase):
                     sys.executable,
                     str(ROOT / "main.py"), "--no_config",
                     str(video),
-                    "--bucket", "dry-run-bucket",
-                    "--project", "dry-run-project",
-                    "--stt_mode", "cloud",
                     "--source_language", "ja",
                     "--dry_run",
                 ],
@@ -241,8 +238,6 @@ class DryRunTests(unittest.TestCase):
                     sys.executable,
                     str(ROOT / "main.py"), "--no_config",
                     str(video),
-                    "--project", "dry-run-project",
-                    "--stt_mode", "local",
                     "--force",
                     "--dry_run",
                 ],
@@ -270,7 +265,18 @@ class CliTests(unittest.TestCase):
         self.assertNotIn("--no_auto_profile", result.stdout)
         self.assertNotIn("--long_threshold_seconds", result.stdout)
 
-    def test_local_dry_run_does_not_require_bucket(self):
+    def test_legacy_cloud_flags_are_removed(self):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "main.py"), "--no_config", "--help"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for flag in ("--bucket", "--project", "--gemini_backend", "--stt_mode", "--cloud_language_code", "--location"):
+            self.assertNotIn(flag, result.stdout)
+
+    def test_local_dry_run_works_without_cloud_flags(self):
         with tempfile.TemporaryDirectory() as tmp:
             video = Path(tmp) / "sample.mp4"
             video.write_bytes(b"not-a-real-video")
@@ -279,8 +285,6 @@ class CliTests(unittest.TestCase):
                     sys.executable,
                     str(ROOT / "main.py"), "--no_config",
                     str(video),
-                    "--project", "dry-run-project",
-                    "--stt_mode", "local",
                     "--dry_run",
                 ],
                 capture_output=True,
@@ -288,26 +292,6 @@ class CliTests(unittest.TestCase):
                 timeout=30,
             )
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-
-    def test_cloud_mode_requires_bucket(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            video = Path(tmp) / "sample.mp4"
-            video.write_bytes(b"not-a-real-video")
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    str(ROOT / "main.py"), "--no_config",
-                    str(video),
-                    "--project", "dry-run-project",
-                    "--stt_mode", "cloud",
-                    "--dry_run",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("--project and --bucket", result.stderr)
 
     def test_subprocess_timeout_is_reported(self):
         with self.assertRaises(RuntimeError):

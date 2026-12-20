@@ -5,11 +5,15 @@ import re
 import sys
 from urllib.parse import urlsplit, urlunsplit
 
-from model_config import DEFAULT_MODEL, DEFAULT_LOCATION
+from model_config import DEFAULT_MODEL
 
 PROVIDERS = ("gemini", "openai_compatible")
 RESPONSE_FORMATS = ("text", "json_object", "json_schema")
 CUSTOM_KEY_ENV = "AUTOSUB_API_KEY"
+LEGACY_GCP_MESSAGE = (
+    "0.3.0 已移除 Google Cloud Speech 与 Vertex AI，仅支持纯 API Key 接入；"
+    "如需旧版 GCP/Vertex 功能，请切换至 legacy/gcp-v0.2 分支或 v0.2.0-beta.6 标签。"
+)
 
 
 def configure_stdio():
@@ -51,9 +55,6 @@ def normalize_base_url(value):
 class TranslationConfig:
     provider: str = "gemini"
     model: str = DEFAULT_MODEL
-    gemini_backend: str = "developer"
-    project: str = ""
-    location: str = DEFAULT_LOCATION
     api_base_url: str = ""
     custom_api_key_env: str = CUSTOM_KEY_ENV
     response_format: str = "text"
@@ -61,6 +62,8 @@ class TranslationConfig:
     @classmethod
     def from_values(cls, values):
         get = values.get if isinstance(values, dict) else lambda key, default=None: getattr(values, key, default)
+        if get("gemini_backend", "developer") == "vertex":
+            raise ValueError(LEGACY_GCP_MESSAGE)
         provider = get("translation_provider", "gemini")
         if provider not in PROVIDERS:
             raise ValueError("无效的翻译服务。")
@@ -69,9 +72,6 @@ class TranslationConfig:
             model = DEFAULT_MODEL
         if not model:
             raise ValueError("请填写翻译模型。")
-        backend = get("gemini_backend", "developer")
-        if provider == "gemini" and backend not in ("developer", "vertex"):
-            raise ValueError("无效的 Gemini 翻译方式。")
         base = normalize_base_url(get("api_base_url", "")) if provider == "openai_compatible" else ""
         key_env = str(get("custom_api_key_env", CUSTOM_KEY_ENV)).strip()
         if provider == "openai_compatible" and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key_env):
@@ -79,16 +79,11 @@ class TranslationConfig:
         response_format = get("response_format", "text")
         if response_format not in RESPONSE_FORMATS:
             raise ValueError("无效的响应格式。")
-        return cls(provider, model, backend, str(get("project", "") or "").strip(),
-                   str(get("location", DEFAULT_LOCATION) or "").strip(), base, key_env, response_format)
-
-    @property
-    def vertex(self):
-        return self.provider == "gemini" and self.gemini_backend == "vertex"
+        return cls(provider, model, base, key_env, response_format)
 
     @property
     def label(self):
-        return "Gemini Vertex" if self.vertex else ("Gemini" if self.provider == "gemini" else "OpenAI 兼容 API")
+        return "Gemini" if self.provider == "gemini" else "OpenAI 兼容 API"
 
     def api_key(self, environ=None):
         environ = os.environ if environ is None else environ
@@ -97,30 +92,21 @@ class TranslationConfig:
         return environ.get("GEMINI_API_KEY") or environ.get("GOOGLE_API_KEY", "")
 
     def validate_auth(self, environ=None):
-        if self.vertex:
-            if not self.project or not self.location:
-                raise ValueError("Vertex 翻译需要项目 ID 和区域。")
-        elif self.provider == "gemini" and not self.api_key(environ):
+        if self.provider == "gemini" and not self.api_key(environ):
             raise ValueError("Gemini API Key 缺失：请在界面填写或设置 GEMINI_API_KEY。")
-        # Local OpenAI-compatible servers may deliberately have no authentication.
+        # Local OpenAI-compatible servers (e.g. Ollama) may deliberately have no authentication.
 
     def identity_fields(self):
         if self.provider == "gemini":
             from model_config import DEFAULT_THINKING_LEVEL
-            return dict(provider=self.provider, backend=self.gemini_backend, model=self.model,
-                        project=self.project if self.vertex else "",
-                        location=self.location if self.vertex else "",
+            return dict(provider=self.provider, model=self.model,
                         thinking_level=DEFAULT_THINKING_LEVEL)
         return dict(provider=self.provider, api_base_url=self.api_base_url,
                     model=self.model, response_format=self.response_format)
 
     def cli_arguments(self):
         args = ["--translation_provider", self.provider, f"--model={self.model}"]
-        if self.provider == "gemini":
-            args += ["--backend", self.gemini_backend]
-            if self.vertex:
-                args += ["--project", self.project, "--location", self.location]
-        else:
+        if self.provider == "openai_compatible":
             args += ["--api_base_url", self.api_base_url, "--custom_api_key_env", self.custom_api_key_env,
                      "--response_format", self.response_format]
         return args
@@ -132,11 +118,10 @@ def credential_environment(config, values, environ=None, *, override=False):
     if config.provider == "openai_compatible":
         name, saved = config.custom_api_key_env, values.get("custom_api_key", "").strip()
         env["AUTOSUB_ACTIVE_KEY_ENV"] = name
-    elif not config.vertex:
+    else:
         name, saved = "GEMINI_API_KEY", values.get("api_key", "").strip()
         env.pop("GOOGLE_GENAI_USE_VERTEXAI", None)
-    else:
-        return env
+        env.pop("GOOGLE_CLOUD_PROJECT", None)
     if saved and (override or not config.api_key(env)):
         env[name] = saved
     if config.provider == "gemini" and env.get("GEMINI_API_KEY"):
@@ -146,8 +131,11 @@ def credential_environment(config, values, environ=None, *, override=False):
 
 def redact(message, environ=None):
     env = os.environ if environ is None else environ
-    names = {"GEMINI_API_KEY", "GOOGLE_API_KEY", "AUTOSUB_API_KEY", "OPENAI_API_KEY",
-             env.get("AUTOSUB_ACTIVE_KEY_ENV", "")}
+    names = {
+        "GEMINI_API_KEY", "GOOGLE_API_KEY", "AUTOSUB_API_KEY",
+        "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "OPENROUTER_API_KEY",
+        env.get("AUTOSUB_ACTIVE_KEY_ENV", ""),
+    }
     result = str(message)
     for secret in sorted({env.get(name) for name in names if env.get(name)}, key=len, reverse=True):
         result = result.replace(secret, "[REDACTED]")

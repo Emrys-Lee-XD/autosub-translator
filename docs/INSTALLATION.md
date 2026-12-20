@@ -5,7 +5,7 @@
 1. 安装 64 位 Python 3.13，并保留 Tcl/Tk、Python Launcher。可用 `py -3.13 -m tkinter` 验证界面组件。
 2. 下载源码 ZIP 或克隆仓库，解压到可写目录，打开 PowerShell。
 3. 执行 `py -3.13 -m venv .venv`。本文直接使用虚拟环境解释器，无需改变 PowerShell 执行策略。
-4. 根据任务安装 `requirements-core.txt`、`requirements-local.txt` 或 `requirements-cloud.txt`，例如：
+4. 根据任务安装 `requirements-core.txt`、`requirements-openai.txt` 或 `requirements-local.txt`（默认推荐），例如：
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install --upgrade "pip>=26.2.2,<27"
@@ -30,15 +30,11 @@ FFmpeg 来源与安装说明：[FFmpeg 官方下载页](https://ffmpeg.org/downl
 .\.venv\Scripts\python.exe scripts\check_ca_bundles.py
 ```
 
-仅翻译 SRT 时将依赖文件换成 `requirements-core.txt` 或 `requirements-openai.txt`；Cloud Speech 换成 `requirements-cloud.txt`；安装全部组件使用 `requirements.txt`。此前安装过 Cloud Speech、此次改装 local/core 的环境仍可能保留旧 gRPC，可单独升级该可选组件：
-
-```powershell
-.\.venv\Scripts\python.exe -m pip install --upgrade "grpcio>=1.85.4,<2" "grpcio-status>=1.85.4,<2" -c constraints-windows-py313.txt
-```
+仅翻译 SRT 时将依赖文件换成 `requirements-core.txt`（Gemini API Key）或 `requirements-openai.txt`（仅 OpenAI 兼容 API）。0.3.0 已移除 Google Cloud Speech / Vertex AI 及其依赖；如需旧版云端识别请切换至 `legacy/gcp-v0.2` 分支。
 
 此版核心依赖要求 pyasn1 0.6.5 或更新的 0.6.x，以修复四条 ASN.1 解码资源耗尽公告；仅使用自定义 API 的最小 `requirements-openai.txt` 环境不依赖它。继续保留兼容 Google SDK 的 tenacity 9.1.4。
 
-本地识别要求 `filelock>=4.3.2,<5`。翻译依赖要求 `httpx>=0.29.0,<1` 和 `certifi>=2026.11.20`。Cloud Speech 要求 `grpcio` 和 `grpcio-status` 均为 1.85.4 或更新的 1.x。具体的 Windows／Python 3.13 版本见 [`constraints-windows-py313.txt`](../constraints-windows-py313.txt)。升级时使用新版约束文件并重新运行上述安装命令，才能更新已有虚拟环境。
+本地识别要求 `filelock>=4.3.2,<5`。翻译依赖要求 `httpx>=0.29.0,<1` 和 `certifi>=2026.11.20`。具体的 Windows／Python 3.13 版本见 [`constraints-windows-py313.txt`](../constraints-windows-py313.txt)。升级时使用新版约束文件并重新运行上述安装命令，才能更新已有虚拟环境。
 
 `check_ca_bundles.py` 按 SHA-256 指纹拒绝受 eMudhra 事件影响的 `emSign ECC Root CA - G3`，保留未受影响的 emSign 根。它检查已安装的包内 CA 文件，不修改任何证书。代理或环境变量（如 `SSL_CERT_FILE`、`SSL_CERT_DIR`、`REQUESTS_CA_BUNDLE`、`PIP_CERT`、`GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`）指定的信任来源，以及 Windows 系统证书库，需要由对应环境管理者另行更新；仅升级 certifi 不能覆盖它们。可用 `python scripts/check_ca_bundles.py --bundle PATH` 只读检查额外 PEM 文件。保持 TLS 验证开启，不使用 `verify=False` 或 `--trusted-host` 绕过证书问题。
 
@@ -54,22 +50,13 @@ faster-whisper 的推理后端是 CTranslate2。GPU 所需 NVIDIA 运行库和�
 
 ## Gemini API Key
 
-在 [Google AI Studio](https://aistudio.google.com/) 创建自己的 Key。应用默认后端 `developer`。Key 可以保存在本机 `config.json` 的 `api_key`，也可以在当前终端设置 `GEMINI_API_KEY`。不要把真实 Key 放进 Issues 或截图。
+在 [Google AI Studio](https://aistudio.google.com/) 创建自己的 Key。Key 可以保存在本机 `config.json` 的 `api_key`，也可以在当前终端设置 `GEMINI_API_KEY`（或 `GOOGLE_API_KEY`）。不要把真实 Key 放进 Issues 或截图。
 
-默认模型可在高级配置的 `model` 字段修改。认证、配额、地区和模型权限报错时检查账户与具体错误；预演不会验证 Key。服务内容规则也可能导致模型拒绝翻译某些素材。
+默认模型可在“翻译 API”的 `model` 字段修改。认证、配额、地区和模型权限报错时检查账户与具体错误；预演不会验证 Key。服务内容规则也可能导致模型拒绝翻译某些素材。
 
-## Cloud Speech 与 Vertex（可选）
+## 旧版 Cloud Speech 与 Vertex AI
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install --upgrade "pip>=26.2.2,<27"
-.\.venv\Scripts\python.exe -m pip install -r requirements-cloud.txt
-```
-
-Cloud Speech 需要启用相关 API 的项目、GCS bucket 和有适当权限的认证。推荐使用 Google Cloud 的 Application Default Credentials，或通过 `GOOGLE_APPLICATION_CREDENTIALS` 指向你本机的凭据文件。不要复制凭据文件到仓库。
-
-Cloud 模式需明确识别语言，如 `source_language=ja`；如果选 `auto`，还需填写 `cloud_language_code`，例如 `ja-JP`。当前实现使用 Speech v1，具体语言与服务支持范围要按实际项目验证。Vertex 翻译额外需要项目和区域，本版区域默认 `global`。
-
-认证参考：[Google Cloud ADC 文档](https://cloud.google.com/docs/authentication/provide-credentials-adc)。本次发布验证不承诺 Cloud Speech 已完成真实账户验收。
+0.3.0 起不再包含 Google Cloud Speech、GCS 或 Vertex AI 集成，项目完全采用纯 API Key + 本地 Whisper 架构。仍需旧版功能的用户请检出 `legacy/gcp-v0.2` 分支或下载 `v0.2.0-beta.6` 源码包（不再维护）。
 
 ## 常见问题
 

@@ -11,8 +11,9 @@ from pathlib import Path
 
 from gui_support import (ROOT, DEFAULTS, SETTINGS_PATH, ProcessRunner, build_command,
                          environment_report, load_settings, save_settings, test_translation)
-from model_config import (DEFAULT_MODEL, RECOMMENDED_GEMINI_MODELS, RECOMMENDED_OPENAI_MODELS,
-                          RECOMMENDED_WHISPER_MODELS, RECOMMENDED_COMPUTE_TYPES)
+from model_config import (DEFAULT_MODEL, OPENAI_API_PRESETS, RECOMMENDED_GEMINI_MODELS,
+                          RECOMMENDED_OPENAI_MODELS, RECOMMENDED_WHISPER_MODELS,
+                          RECOMMENDED_COMPUTE_TYPES, detect_openai_preset)
 from language_config import LANGUAGES
 from version import __version__
 
@@ -45,6 +46,8 @@ class AutosubApp:
                      for k, v in values.items()}
         self._active_provider = values["translation_provider"]
         self._provider_models = {self._active_provider: values["model"]}
+        self._api_preset_var = tk.StringVar(root, value=detect_openai_preset(values.get("api_base_url", "")))
+        self._active_preset = self._api_preset_var.get()
         self.status = tk.StringVar(root, value="准备就绪")
         self.detail = tk.StringVar(root, value="选择视频后，可先预演处理流程。")
         self.counter = tk.StringVar(root, value="0 / 0 个视频")
@@ -110,7 +113,7 @@ class AutosubApp:
         header.pack(fill="x")
         tk.Label(header, text="AUTOSUB", font=("Segoe UI", 12, "bold"), fg="#9ebeff", bg="#172b4a").pack(anchor="w")
         tk.Label(header, text="多语言字幕工作台", font=("Microsoft YaHei UI", 23, "bold"), fg="white", bg="#172b4a").pack(anchor="w", pady=(2, 2))
-        tk.Label(header, text="选择语言 · 本地或云端识别 · Gemini / 自定义 API 翻译", fg="#c2cfe3", bg="#172b4a").pack(anchor="w")
+        tk.Label(header, text="选择语言 · 本地 Whisper 识别 · Gemini / OpenAI 兼容 API 翻译", fg="#c2cfe3", bg="#172b4a").pack(anchor="w")
         body = ttk.Frame(self.root, padding=(24, 14))
         body.pack(fill="both", expand=True)
         source = ttk.Frame(body)
@@ -139,67 +142,62 @@ class AutosubApp:
             pane.columnconfigure(3, weight=1)
         advanced.columnconfigure(5, weight=1)
         self._field(basic, 0, 0, "翻译服务", "translation_provider",
-                    {"gemini": "Gemini 原生", "openai_compatible": "OpenAI 兼容 API"})
+                    {"gemini": "Gemini API Key", "openai_compatible": "OpenAI 兼容 API"})
         self._field(basic, 0, 2, "原语言", "source_language", {"auto": "自动检测", **LANGUAGES})
         self._field(basic, 1, 0, "目标语言", "target_language", LANGUAGES)
         self._field(basic, 1, 2, "字幕格式", "output_mode", {"bilingual": "双语", "translated": "仅译文"})
-        self._field(basic, 2, 0, "语音识别", "stt_mode", {"local": "本地 Whisper", "cloud": "Google 云端"})
-        self._field(basic, 2, 2, "已有字幕", "existing", {"reuse": "保留并续跑", "force": "备份后重做", "retry_no_text": "重试无文字视频"})
-        self.turbo_check = ttk.Checkbutton(basic, text="Turbo：模型常驻 · 连续识别", variable=self.vars["turbo"], command=self._mode_changed)
-        self.turbo_check.grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 2))
-        self.controls.append(self.turbo_check)
-        self._field(basic, 4, 0, "SRT 编码", "srt_encoding",
+        self._field(basic, 2, 0, "已有字幕", "existing", {"reuse": "保留并续跑", "force": "备份后重做", "retry_no_text": "重试无文字视频"})
+        self._field(basic, 2, 2, "SRT 编码", "srt_encoding",
                     {"auto": "自动（优先 UTF-8）", "utf-8": "UTF-8", "utf-16": "UTF-16（含 BOM）",
                      "utf-16-le": "UTF-16 LE", "utf-16-be": "UTF-16 BE",
                      "gb18030": "GB18030 / GBK", "big5": "Big5"})
-        ttk.Label(basic, text="在“翻译 API”填写地址和 Key，在高级参数填写翻译模型；可先预演流程。", style="Muted.TLabel").grid(row=5, column=0, columnspan=4, sticky="w", pady=(6, 2))
+        self.turbo_check = ttk.Checkbutton(basic, text="Turbo：模型常驻 · 连续识别", variable=self.vars["turbo"], command=self._mode_changed)
+        self.turbo_check.grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 2))
+        self.controls.append(self.turbo_check)
+        ttk.Label(basic, text="纯 API 模式：在“翻译 API”选择服务商预设并填写 Key 与模型；可先预演流程。", style="Muted.TLabel").grid(row=4, column=0, columnspan=4, sticky="w", pady=(6, 2))
         self._field(api, 0, 0, "Gemini API Key", "api_key", secret=True)
         self._field(api, 0, 2, "自定义 API Key", "custom_api_key", secret=True)
-        self._field(api, 1, 0, "API 基础地址", "api_base_url")
-        self.fields["api_base_url"].grid(columnspan=3)
-        self._field(api, 2, 0, "Key 环境变量", "custom_api_key_env")
-        self._field(api, 2, 2, "响应格式", "response_format",
-                    {"text": "文本（提示词约束）", "json_object": "JSON Object", "json_schema": "JSON Schema"})
-        self._field(api, 3, 0, "单次超时 / 秒", "request_timeout_seconds")
-        self._button(api, "测试翻译（1 次 API 请求）", self.test_api).grid(row=3, column=2, columnspan=2, sticky="e")
-        ttk.Label(api, text="基础地址示例：https://example.com/v1；本地无认证服务可留空 Key。\n保存配置会将两个 Key 分别写入本机 config.json，请勿分享。",
-                  style="Muted.TLabel").grid(row=4, column=0, columnspan=4, sticky="w", pady=(8, 2))
-        self._field(advanced, 0, 0, "翻译方式", "gemini_backend", {"developer": "AI Studio API Key", "vertex": "Vertex（高级）"})
+        self._preset_labels = {k: v["label"] for k, v in OPENAI_API_PRESETS.items()}
+        ttk.Label(api, text="服务商预设").grid(row=1, column=0, sticky="w", pady=4, padx=(0, 10))
+        self._preset_display = tk.StringVar(self.root, value=self._preset_labels[self._active_preset])
+        preset_box = ttk.Combobox(api, textvariable=self._preset_display, values=list(self._preset_labels.values()),
+                                  state="readonly", width=22)
+        preset_box.bind("<<ComboboxSelected>>", self._on_preset_selected)
+        preset_box.grid(row=1, column=1, sticky="ew", pady=4)
+        self.controls.append(preset_box)
+        self.fields["api_preset"] = preset_box
         model_sug = (RECOMMENDED_GEMINI_MODELS if self.vars["translation_provider"].get() == "gemini"
-                     else RECOMMENDED_OPENAI_MODELS)
-        self._field(advanced, 0, 2, "翻译模型", "model", suggestions=model_sug)
-        self._field(advanced, 0, 4, "运行设备", "device", {"auto": "自动选择", "cuda": "NVIDIA 显卡", "cpu": "CPU"})
-        self._field(advanced, 1, 0, "Cloud 项目 ID", "project")
-        self._field(advanced, 1, 2, "GCS 存储桶", "bucket")
-        self._field(advanced, 1, 4, "云端识别语言", "cloud_language_code")
-        ttk.Label(advanced, text="Cloud 凭据文件").grid(row=2, column=0, sticky="w", pady=5, padx=(0, 10))
-        credential_row = ttk.Frame(advanced)
-        credential_row.grid(row=2, column=1, columnspan=5, sticky="ew")
-        credential = ttk.Entry(credential_row, textvariable=self.vars["credentials"])
-        credential.pack(side="left", fill="x", expand=True)
-        self.controls.append(credential)
-        self.fields["credentials"] = credential
-        self._button(credential_row, "浏览…", self.pick_credentials).pack(side="left", padx=(8, 0))
-        ttk.Label(advanced, text="Cloud 识别需要项目、存储桶及认证；本地识别无需 Cloud 项目。", style="Muted.TLabel").grid(row=3, column=0, columnspan=6, sticky="w", pady=(6, 2))
-        fields = [("Whisper 模型", "whisper_model"), ("计算精度", "compute_type"),
+                     else OPENAI_API_PRESETS.get(self._active_preset, {}).get("models", RECOMMENDED_OPENAI_MODELS))
+        self._field(api, 1, 2, "翻译模型", "model", suggestions=model_sug)
+        self._field(api, 2, 0, "API 基础地址", "api_base_url")
+        self.fields["api_base_url"].grid(columnspan=3)
+        self._field(api, 3, 0, "Key 环境变量", "custom_api_key_env")
+        self._field(api, 3, 2, "响应格式", "response_format",
+                    {"text": "文本（提示词约束）", "json_object": "JSON Object", "json_schema": "JSON Schema"})
+        self._field(api, 4, 0, "单次超时 / 秒", "request_timeout_seconds")
+        self._button(api, "测试翻译（1 次 API 请求）", self.test_api).grid(row=4, column=2, columnspan=2, sticky="e")
+        ttk.Label(api, text="选择服务商预设会自动填入基础地址、默认模型与环境变量（如 DeepSeek / 通义千问 / OpenRouter / Ollama）。\n保存配置会将两个 Key 分别写入本机 config.json，请勿分享。",
+                  style="Muted.TLabel").grid(row=5, column=0, columnspan=4, sticky="w", pady=(8, 2))
+        self._field(advanced, 0, 0, "运行设备", "device", {"auto": "自动选择", "cuda": "NVIDIA 显卡", "cpu": "CPU"})
+        self._field(advanced, 0, 2, "Whisper 模型", "whisper_model", suggestions=RECOMMENDED_WHISPER_MODELS)
+        self._field(advanced, 0, 4, "计算精度", "compute_type", suggestions=RECOMMENDED_COMPUTE_TYPES)
+        fields = [
             ("每批翻译条数", "batch"), ("请求间隔 / 秒", "sleep"),
             ("翻译超时 / 分钟", "translate_timeout_minutes"), ("翻译重试次数", "retries"),
-            ("本地超时 / 分钟¹", "local_stt_timeout_minutes"), ("云端超时 / 小时", "stt_timeout_hours"),
-            ("Vertex 区域", "location"), ("重复窗口 / 秒", "dedupe_window_seconds")]
+            ("本地超时 / 分钟¹", "local_stt_timeout_minutes"), ("重复窗口 / 秒", "dedupe_window_seconds"),
+        ]
         for i, (label, key) in enumerate(fields):
-            sug = (RECOMMENDED_WHISPER_MODELS if key == "whisper_model"
-                   else (RECOMMENDED_COMPUTE_TYPES if key == "compute_type" else None))
-            self._field(advanced, 4 + i // 3, (i % 3) * 2, label, key, suggestions=sug)
-        self._field(advanced, 7, 2, "字幕过滤", "hallucination_filter", {"conservative": "保守", "off": "关闭", "aggressive": "较强"})
-        self._field(advanced, 7, 0, "音频预取 / 1～4", "audio_prefetch")
-        self._field(advanced, 7, 4, "识别提示", "initial_prompt")
+            self._field(advanced, 1 + i // 3, (i % 3) * 2, label, key)
+        self._field(advanced, 3, 0, "音频预取 / 1～4", "audio_prefetch")
+        self._field(advanced, 3, 2, "字幕过滤", "hallucination_filter", {"conservative": "保守", "off": "关闭", "aggressive": "较强"})
+        self._field(advanced, 3, 4, "识别提示", "initial_prompt")
         for widget in advanced.winfo_children():
             if isinstance(widget, (ttk.Entry, ttk.Combobox)):
                 widget.configure(width=14)
         keep = ttk.Checkbutton(advanced, text="完成后保留临时工作区", variable=self.vars["keep_workspace"])
-        keep.grid(row=8, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        keep.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
         self.controls.append(keep)
-        ttk.Label(advanced, text="¹ 0 表示不设超时；CPU（含自动选择）下 float16 改为 int8。", style="Muted.TLabel").grid(row=8, column=2, columnspan=4, sticky="w")
+        ttk.Label(advanced, text="¹ 0 表示不设超时；CPU（含自动选择）下 float16 改为 int8。", style="Muted.TLabel").grid(row=4, column=2, columnspan=4, sticky="w")
         actions = ttk.Frame(body)
         actions.pack(fill="x", pady=(12, 10))
         self.start_button = self._button(actions, "开始生成", lambda: self.start(False), "Primary.TButton")
@@ -269,39 +267,52 @@ class AutosubApp:
         self.controls.append(widget)
         self.fields[key] = widget
 
+    def _on_preset_selected(self, _event=None):
+        chosen_label = self._preset_display.get()
+        preset_key = next((k for k, v in self._preset_labels.items() if v == chosen_label), "custom")
+        self._apply_preset(preset_key)
+
+    def _apply_preset(self, preset_key):
+        preset = OPENAI_API_PRESETS[preset_key]
+        self._active_preset = preset_key
+        self._api_preset_var.set(preset_key)
+        self._preset_display.set(preset["label"])
+        if preset_key != "custom":
+            self.vars["translation_provider"].set("openai_compatible")
+            self.vars["api_base_url"].set(preset["base_url"])
+            self.vars["model"].set(preset["model"])
+            self.vars["custom_api_key_env"].set(preset["key_env"])
+            self._provider_models["openai_compatible"] = preset["model"]
+        self._mode_changed()
+
     def _mode_changed(self):
         if self.busy:
             return
-        local = self.vars["stt_mode"].get() == "local"
         srt = self.vars["input"].get().lower().endswith(".srt")
-        cloud = not local and not srt
         provider = self.vars["translation_provider"].get()
         if provider != self._active_provider:
             self._provider_models[self._active_provider] = self.vars["model"].get()
             self.vars["model"].set(self._provider_models.get(provider, DEFAULT_MODEL if provider == "gemini" else ""))
             self._active_provider = provider
-        if "model" in self.fields and isinstance(self.fields["model"], ttk.Combobox):
-            models = RECOMMENDED_GEMINI_MODELS if provider == "gemini" else RECOMMENDED_OPENAI_MODELS
-            self.fields["model"].configure(values=list(models))
         gemini = provider == "gemini"
-        vertex = gemini and self.vars["gemini_backend"].get() == "vertex"
-        if cloud:
-            self.vars["turbo"].set(False)
-        self.turbo_check.configure(state="disabled" if cloud else "normal")
+        if not gemini:
+            detected = detect_openai_preset(self.vars["api_base_url"].get())
+            self._active_preset = detected
+            self._api_preset_var.set(detected)
+            self._preset_display.set(self._preset_labels[detected])
+        if "model" in self.fields and isinstance(self.fields["model"], ttk.Combobox):
+            models = (RECOMMENDED_GEMINI_MODELS if gemini
+                      else OPENAI_API_PRESETS.get(self._active_preset, {}).get("models", RECOMMENDED_OPENAI_MODELS))
+            self.fields["model"].configure(values=list(models))
+        self.turbo_check.configure(state="normal")
         self.fields["audio_prefetch"].configure(state="normal" if self.vars["turbo"].get() and not srt else "disabled")
         self.stop_button.configure(text="安全停止" if self.vars["turbo"].get() else "完成当前视频后停止")
-        self.fields["bucket"].configure(state="normal" if cloud else "disabled")
-        self.fields["project"].configure(state="normal" if cloud or vertex else "disabled")
-        self.fields["credentials"].configure(state="normal" if cloud or vertex else "disabled")
-        self.fields["cloud_language_code"].configure(state="normal" if cloud else "disabled")
-        self.fields["location"].configure(state="normal" if vertex else "disabled")
-        self.fields["api_key"].configure(state="normal" if gemini and not vertex else "disabled")
-        self.fields["gemini_backend"].configure(state="readonly" if gemini else "disabled")
+        self.fields["api_key"].configure(state="normal" if gemini else "disabled")
         for name in ("api_base_url", "custom_api_key", "custom_api_key_env"):
             self.fields[name].configure(state="disabled" if gemini else "normal")
+        self.fields["api_preset"].configure(state="disabled" if gemini else "readonly")
         self.fields["response_format"].configure(state="disabled" if gemini else "readonly")
-        self.fields["device"].configure(state="readonly" if local and not srt else "disabled")
-        self.fields["stt_mode"].configure(state="disabled" if srt else "readonly")
+        self.fields["device"].configure(state="readonly" if not srt else "disabled")
         self.fields["srt_encoding"].configure(state="readonly" if srt else "disabled")
 
     def values(self):
@@ -319,11 +330,6 @@ class AutosubApp:
         if path:
             self.vars["input"].set(path)
             self._mode_changed()
-
-    def pick_credentials(self):
-        path = filedialog.askopenfilename(parent=self.root, title="选择 Google 凭据文件", filetypes=[("JSON", "*.json")])
-        if path:
-            self.vars["credentials"].set(path)
 
     def save(self):
         try:

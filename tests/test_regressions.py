@@ -103,7 +103,7 @@ class RegressionTests(unittest.TestCase):
             for name in ("movie.mp4", "movie_ja.mp4"):
                 (root / name).write_bytes(b"video")
             result = subprocess.run([sys.executable, str(ROOT / "main.py"), str(root),
-                                     "--stt_mode", "local", "--dry_run"],
+                                     "--dry_run"],
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("movie.zh-CN.bilingual.srt", result.stdout)
@@ -122,7 +122,7 @@ class RegressionTests(unittest.TestCase):
             state.write_text(json.dumps({str(video.resolve()): {"video_identity": identity}}))
             before = {p.name: p.read_bytes() for p in root.iterdir()}
             result = subprocess.run([sys.executable, str(ROOT / "main.py"), str(video),
-                                     "--project", "test", "--stt_mode", "local", "--dry_run"],
+                                     "--dry_run"],
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertEqual(before, {p.name: p.read_bytes() for p in root.iterdir()})
