@@ -28,7 +28,7 @@ class BatchRecoveryTests(unittest.TestCase):
             (Path(tmp) / ".autosub_state.json").write_text(json.dumps({str(video.resolve()): {
                 "status": "no_text", "video_identity": main.video_identity(video)}}))
             result = subprocess.run([sys.executable, str(ROOT / "main.py"), str(video),
-                "--project", "test", "--stt_mode", "local", "--force", "--dry_run"],
+                "--force", "--dry_run"],
                 capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("Step 4/4", result.stdout)
@@ -76,8 +76,9 @@ class BatchRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source, out = Path(tmp) / "in.srt", Path(tmp) / "out.srt"
             source.write_text("1\n00:00:00,000 --> 00:00:01,000\na\n\n2\n00:00:02,000 --> 00:00:03,000\nb\n")
-            argv = ["gemini.py", "--in", str(source), "--out", str(out), "--backend", "vertex", "--project", "test", "--model", "test"]
-            with patch.object(sys, "argv", argv), patch.object(gemini.genai, "Client"), \
+            argv = ["gemini.py", "--in", str(source), "--out", str(out), "--model", "test"]
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "synthetic-key"}), \
+                 patch.object(sys, "argv", argv), patch.object(gemini.genai, "Client"), \
                  patch.object(gemini, "translate_with_retries", return_value=["甲", "乙"]) as translate, \
                  patch.object(gemini, "save_checkpoint", side_effect=PermissionError("full")):
                 with self.assertRaises(PermissionError):
@@ -102,11 +103,8 @@ class GuiSupportTests(unittest.TestCase):
     def test_bad_settings_are_rejected_before_launch(self):
         with tempfile.TemporaryDirectory() as tmp:
             for bad in ({"sleep": "nan"}, {"batch": "0"}, {"retries": "1.5"},
-                        {"stt_mode": "cloud", "bucket": ""},
-                        {"stt_mode": "cloud", "bucket": "test", "project": ""},
-                        {"gemini_backend": "vertex", "project": ""},
-                        {"stt_mode": "cloud", "bucket": "test", "project": "test", "source_language": "ja",
-                         "credentials": str(Path(tmp) / "missing.json")}):
+                        {"stt_mode": "cloud"},
+                        {"gemini_backend": "vertex"}):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     support.build_command({"input": tmp, **bad})
         with self.assertRaises(ValueError):
@@ -115,14 +113,18 @@ class GuiSupportTests(unittest.TestCase):
     def test_settings_ignore_unknown_keys_and_bad_types(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
-            path.write_text(json.dumps({"project": "mine", "stt_mode": "bad", "batch": None, "secret": "ignored"}))
+            path.write_text(json.dumps({"project": "mine", "batch": None, "secret": "ignored"}))
             values = support.load_settings(path)
-            self.assertEqual(values["project"], "mine")
-            self.assertEqual(values["stt_mode"], "local")
+            self.assertNotIn("project", values)
             self.assertEqual(values["batch"], "20")
             support.save_settings(values, path)
             self.assertNotIn("secret", path.read_text())
+            self.assertNotIn("project", path.read_text())
             self.assertEqual(support.load_settings(path), values)
+            for legacy in ({"stt_mode": "cloud"}, {"gemini_backend": "vertex"}):
+                path.write_text(json.dumps(legacy))
+                with self.assertRaises(ValueError):
+                    support.load_settings(path)
 
     def test_pythonw_runner_uses_console_python_for_captured_logs(self):
         with patch.object(support.sys, "executable", "C:/Python/pythonw.exe"):

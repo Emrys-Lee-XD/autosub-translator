@@ -30,10 +30,6 @@ def main(argv=None, *, gemini_batch=None, checkpoint_saver=save_checkpoint):
     parser.add_argument("--api_base_url", default="")
     parser.add_argument("--custom_api_key_env", default=CUSTOM_KEY_ENV)
     parser.add_argument("--response_format", choices=RESPONSE_FORMATS, default="text")
-    parser.add_argument("--backend", "--gemini_backend", dest="gemini_backend",
-                        choices=("developer", "vertex"), default="developer")
-    parser.add_argument("--project", default="")
-    parser.add_argument("--location", default="global")
     parser.add_argument("--model", default="")
     parser.add_argument("--source_language", default="auto")
     parser.add_argument("--srt_encoding", choices=SRT_ENCODINGS, default="auto")

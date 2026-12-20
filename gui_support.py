@@ -12,34 +12,33 @@ import tempfile
 import threading
 import uuid
 from pathlib import Path
-from model_config import DEFAULT_MODEL, DEFAULT_LOCATION, LEGACY_DEFAULT_MODELS
+from model_config import DEFAULT_MODEL, LEGACY_DEFAULT_MODELS
 from language_config import LANGUAGES, language_tag
 from srt_utils import SRT_ENCODINGS
-from translation_config import (CUSTOM_KEY_ENV, PROVIDERS, RESPONSE_FORMATS, TranslationConfig,
-                                credential_environment, redact)
+from translation_config import (CUSTOM_KEY_ENV, LEGACY_GCP_MESSAGE, PROVIDERS, RESPONSE_FORMATS,
+                                TranslationConfig, credential_environment, redact)
 
 ROOT = Path(__file__).resolve().parent
 SETTINGS_PATH = ROOT / "config.json"
-DEFAULTS = dict(input="", project="", model=DEFAULT_MODEL, api_key="",
+DEFAULTS = dict(input="", model=DEFAULT_MODEL, api_key="",
     translation_provider="gemini", api_base_url="", custom_api_key="", custom_api_key_env=CUSTOM_KEY_ENV,
     response_format="text", request_timeout_seconds="60",
-    gemini_backend="developer", source_language="auto", target_language="zh-CN", srt_encoding="auto",
-    output_mode="bilingual", cloud_language_code="",
-    stt_mode="local", device="auto", whisper_model="large-v3", compute_type="default",
-    location=DEFAULT_LOCATION, bucket="", credentials="", batch="20", sleep="1", retries="3",
-    translate_timeout_minutes="10", stt_timeout_hours="3", local_stt_timeout_minutes="0",
+    source_language="auto", target_language="zh-CN", srt_encoding="auto",
+    output_mode="bilingual",
+    device="auto", whisper_model="large-v3", compute_type="default",
+    batch="20", sleep="1", retries="3",
+    translate_timeout_minutes="10", local_stt_timeout_minutes="0",
     hallucination_filter="off", dedupe_window_seconds="0.1", initial_prompt="",
     existing="reuse", keep_workspace=False, turbo=False, audio_prefetch="2")
-CHOICES = dict(stt_mode=("local", "cloud"), device=("auto", "cuda", "cpu"),
+CHOICES = dict(device=("auto", "cuda", "cpu"),
     translation_provider=PROVIDERS, response_format=RESPONSE_FORMATS,
     hallucination_filter=("off", "conservative", "aggressive"), existing=("reuse", "force", "retry_no_text"),
-    gemini_backend=("developer", "vertex"), source_language=("auto", *LANGUAGES),
+    source_language=("auto", *LANGUAGES),
     target_language=tuple(LANGUAGES), output_mode=("bilingual", "translated"), srt_encoding=SRT_ENCODINGS)
 NUMBERS = {"batch": (int, 1, "每批翻译条数"), "sleep": (float, 0, "请求间隔"),
     "request_timeout_seconds": (float, 0.001, "单次 API 超时"),
     "audio_prefetch": (int, 1, "音频预取数量"),
     "retries": (int, 1, "重试次数"), "translate_timeout_minutes": (int, 1, "翻译超时"),
-    "stt_timeout_hours": (float, 0.000001, "云端识别超时"),
     "local_stt_timeout_minutes": (int, 0, "本地识别超时"),
     "dedupe_window_seconds": (float, 0, "重复字幕时间窗口")}
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -64,6 +63,8 @@ def load_settings(path=SETTINGS_PATH):
         raise ValueError(f"{path.name} 的 JSON 格式错误：第 {exc.lineno} 行。") from exc
     if not isinstance(saved, dict):
         raise ValueError(f"{path.name} 的顶层必须是 JSON 对象。")
+    if saved.get("stt_mode") == "cloud" or saved.get("gemini_backend") == "vertex":
+        raise ValueError(LEGACY_GCP_MESSAGE)
     for key, default in DEFAULTS.items():
         item = saved.get(key, default)
         if key in ("translation_provider", "response_format") and item not in CHOICES[key]:
@@ -108,12 +109,10 @@ def build_command(values, dry_run=False):
     is_srt = source.is_file() and source.suffix.lower() == ".srt"
     if source.is_file() and source.suffix.lower() not in {".mp4", ".mkv", ".mov", ".avi", ".wmv", ".m4v", ".webm", ".ts", ".srt"}:
         raise ValueError("请选择支持的视频、SRT 文件或视频文件夹。")
+    if values.get("stt_mode") == "cloud" or values.get("gemini_backend") == "vertex":
+        raise ValueError(LEGACY_GCP_MESSAGE)
     required = [("model", "翻译模型")]
-    if config.vertex or (values["stt_mode"] == "cloud" and not is_srt):
-        required.append(("project", "Google Cloud 项目 ID"))
-    if config.vertex:
-        required.append(("location", "区域"))
-    if values["stt_mode"] == "local" and not is_srt:
+    if not is_srt:
         required.extend((("whisper_model", "Whisper 模型"), ("compute_type", "计算精度")))
     for name, label in required:
         if not values[name].strip():
@@ -124,18 +123,11 @@ def build_command(values, dry_run=False):
             continue
         if values[name] not in choices:
             raise ValueError(f"无效选项：{name}")
-    if values["stt_mode"] == "cloud" and not is_srt and not values["bucket"].strip():
-        raise ValueError("云端识别需要填写 GCS 存储桶。")
-    if values["stt_mode"] == "cloud" and not is_srt and values["source_language"] == "auto" and not values["cloud_language_code"].strip():
-        raise ValueError("云端识别选自动语言时，请填写语音识别语言代码。")
     active_numbers = {"batch", "sleep", "retries", "translate_timeout_minutes", "request_timeout_seconds"}
     if values["turbo"]:
         active_numbers.add("audio_prefetch")
-        if not is_srt and values["stt_mode"] == "cloud":
-            raise ValueError("Turbo 需要本地 Whisper；云端识别请关闭 Turbo。")
     if not is_srt:
-        active_numbers |= ({"local_stt_timeout_minutes", "dedupe_window_seconds"}
-                           if values["stt_mode"] == "local" else {"stt_timeout_hours"})
+        active_numbers |= {"local_stt_timeout_minutes", "dedupe_window_seconds"}
     for name in active_numbers:
         convert, minimum, label = NUMBERS[name]
         try:
@@ -146,35 +138,23 @@ def build_command(values, dry_run=False):
             raise ValueError(f"{label}必须为有限数值，且不小于 {minimum:g}。")
         if name == "audio_prefetch" and parsed > 4:
             raise ValueError("音频预取数量须为 1～4。")
-    credential = values["credentials"].strip().strip('"')
-    if credential and (values["stt_mode"] == "cloud" and not is_srt or config.vertex) and not Path(credential).expanduser().is_file():
-        raise ValueError("所选凭据文件不存在。留空可使用系统已有凭据。")
     cmd = [python_executable(), "-u", str(ROOT / "main.py"), str(source), "--no_config"]
     fields = ["model", "translation_provider", "source_language", "target_language", "output_mode",
-              "stt_mode", *sorted(active_numbers)]
+              *sorted(active_numbers)]
     if is_srt:
         fields.append("srt_encoding")
-    if config.provider == "gemini":
-        fields.append("gemini_backend")
-    else:
+    if config.provider == "openai_compatible":
         fields += ["api_base_url", "custom_api_key_env", "response_format"]
-    if not is_srt and values["stt_mode"] == "local":
+    if not is_srt:
         fields += ["device", "whisper_model", "compute_type", "hallucination_filter"]
-    if config.vertex or values["stt_mode"] == "cloud" and not is_srt:
-        fields.append("project")
-    if config.vertex:
-        fields.append("location")
     for name in fields:
         value = str(values[name]).strip()
         if name == "compute_type" and values["device"] == "cpu" and value == "float16":
             value = "int8"
         # Equals keeps values beginning with '-' from becoming extra CLI flags.
         cmd.append(f"--{name}={value}")
-    for name in ("bucket", "initial_prompt", "cloud_language_code"):
-        relevant = ((name == "bucket" or name == "cloud_language_code") and values["stt_mode"] == "cloud" and not is_srt
-                    or name == "initial_prompt" and values["stt_mode"] == "local" and not is_srt)
-        if relevant and values[name].strip():
-            cmd.append(f"--{name}={values[name].strip()}")
+    if not is_srt and values["initial_prompt"].strip():
+        cmd.append(f"--initial_prompt={values['initial_prompt'].strip()}")
     if values["existing"] != "reuse":
         cmd.append("--" + values["existing"])
     if values["keep_workspace"]:
@@ -184,10 +164,6 @@ def build_command(values, dry_run=False):
         cmd.append("--dry_run")
     env = credential_environment(config, values, override=True)
     env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1", AUTOSUB_GUI="1")
-    if config.provider == "gemini" and not config.vertex:
-        env.pop("GOOGLE_CLOUD_PROJECT", None)
-    if credential and (values["stt_mode"] == "cloud" and not is_srt or config.vertex):
-        env["GOOGLE_APPLICATION_CREDENTIALS"] = str(Path(credential).expanduser().resolve())
     return cmd, env
 
 
@@ -199,7 +175,7 @@ def environment_report(values):
     modules = ["google.genai"] if config.provider == "gemini" else ["httpx"]
     is_srt = str(values["input"]).lower().endswith(".srt")
     if not is_srt:
-        modules += ["faster_whisper"] if values["stt_mode"] == "local" else ["google.cloud.speech_v1", "google.cloud.storage"]
+        modules.append("faster_whisper")
     for module in modules:
         try:
             found = importlib.util.find_spec(module) is not None
@@ -207,7 +183,7 @@ def environment_report(values):
             found = False
         lines.append(f"{module}：{'已安装' if found else '未安装'}")
     lines.append("检查仅确认本地组件；不会下载模型或调用云端服务。")
-    lines.append("CUDA、项目权限及云端模型可用性需在实际处理时验证。")
+    lines.append("CUDA 与 API Key / 模型可用性需在实际处理时验证。")
     return "\n".join(lines)
 
 
@@ -217,8 +193,6 @@ def test_translation(values):
     config = TranslationConfig.from_values(values)
     env = credential_environment(config, values, override=True)
     config.validate_auth(env)
-    if config.vertex and values["credentials"].strip():
-        env["GOOGLE_APPLICATION_CREDENTIALS"] = str(Path(values["credentials"]).expanduser().resolve())
     try:
         timeout = float(values["request_timeout_seconds"])
     except (ValueError, TypeError):

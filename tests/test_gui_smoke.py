@@ -124,10 +124,13 @@ class GuiSmokeTests(unittest.TestCase):
                 app.load()
                 self.assertTrue(app.vars["turbo"].get())
                 self.assertEqual(app.vars["audio_prefetch"].get(), "3")
-                app.vars["stt_mode"].set("cloud")
-                app._mode_changed()
-                self.assertFalse(app.vars["turbo"].get())
-                self.assertTrue(app.turbo_check.instate(["disabled"]))
+                app._apply_preset("deepseek")
+                self.assertEqual(app.vars["translation_provider"].get(), "openai_compatible")
+                self.assertEqual(app.vars["api_base_url"].get(), "https://api.deepseek.com/v1")
+                self.assertEqual(app.vars["model"].get(), "deepseek-chat")
+                self.assertEqual(app.vars["custom_api_key_env"].get(), "DEEPSEEK_API_KEY")
+                app._apply_preset("ollama")
+                self.assertEqual(app.vars["api_base_url"].get(), "http://localhost:11434/v1")
                 app._progress(dict(event="batch_start", turbo=True, total=5))
                 app._progress(dict(event="turbo_status", total=5, completed=1, failed=0,
                     finished=1, no_text=0, recognized=3, pending_translation=1, model="resident",

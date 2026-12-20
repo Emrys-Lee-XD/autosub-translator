@@ -7,7 +7,7 @@ from pathlib import Path
 import main as core
 from translation_config import redact
 from language_config import normalized_text, output_identity, output_path, source_path
-from language_config import stt_identity, translation_identity, SPEECH_CODES
+from language_config import stt_identity, translation_identity
 from srt_utils import read_srt
 
 
@@ -86,7 +86,7 @@ def process_input(inp, args, script_dir, state_path, log_path, checkpoint_dir):
             core.Log.info(f"[dry-run] input={inp} source={job.original} output={job.output} --model {args.model}")
             if job.phase != "source_ready":
                 core.Log.step("Step 1/4: Audio Extraction (FFmpeg)")
-                core.Log.step(f"Step 2/4: Speech-to-Text ({args.stt_mode.upper()})")
+                core.Log.step("Step 2/4: Speech-to-Text (LOCAL)")
             core.Log.step(f"Step 3/4: AI Translation ({job.translation.label})")
             core.Log.step("Step 4/4: Finalizing")
             return 0
@@ -98,7 +98,7 @@ def process_input(inp, args, script_dir, state_path, log_path, checkpoint_dir):
             job.commit_audio()
         if job.phase == "audio_ready":
             job.begin_stt()
-            core.Log.step(f"Step 2/4: Speech-to-Text ({args.stt_mode.upper()})")
+            core.Log.step("Step 2/4: Speech-to-Text (LOCAL)")
             job.recognize()
             job.commit_source()
         if job.phase == "no_text":

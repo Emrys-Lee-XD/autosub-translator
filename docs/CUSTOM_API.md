@@ -1,16 +1,19 @@
 # 自定义翻译 API
 
-支持 Gemini 原生接口（AI Studio / Vertex）和 OpenAI 兼容 Chat Completions 接口。API 地址和模型可自行填写；Claude 原生 Messages、OpenAI Responses 等其他协议需要另加适配器，不能仅修改 URL。
+支持 Gemini 原生 API Key 接口（Google AI Studio）和任意 OpenAI 兼容 Chat Completions 接口，内置 OpenAI、DeepSeek、通义千问（DashScope）、OpenRouter、Ollama 快捷预设。API 地址和模型可自行填写；Claude 原生 Messages、OpenAI Responses 等其他协议需要另加适配器，不能仅修改 URL。
+
+> [!NOTE]
+> 旧版 Vertex AI / Google Cloud Speech 支持已在 0.3.0 移除，归档保留于 `legacy/gcp-v0.2` 分支与 `v0.2.0-beta.6` 标签。
 
 ## GUI
 
-1. 基本设置选择“Gemini 原生”或“OpenAI 兼容 API”。
-2. 在“翻译 API”分别填写 Gemini Key 或自定义 Key。自定义服务还需基础地址，例如 `https://example.com/v1`、`https://example.com/api/v1`，或本地 `http://localhost:1234/v1`。程序只追加 `/chat/completions`。
-3. 在高级参数填写服务实际支持的模型名。首次切换到自定义服务时模型留空；当前窗口会分别记住两种服务的模型，保存配置记录当前服务的模型。
+1. 基本设置选择“Gemini API Key”或“OpenAI 兼容 API”。
+2. 在“翻译 API”填写对应 Key 与模型。选择 OpenAI 兼容 API 时可先选择“服务商预设”一键填入基础地址、默认模型及环境变量（也可选“自定义 OpenAI 兼容服务”手动填写，如 `https://example.com/v1` 或本地 `http://localhost:11434/v1`；程序只追加 `/chat/completions`）。
+3. 切换服务商或预设会自动更新模型建议列表，仍可手动输入任意服务支持的模型名。
 4. 默认响应格式选“文本（提示词约束）”。如果服务明确支持 JSON Object 或 JSON Schema，可切换对应模式。
 5. “测试翻译”会用固定的公开英文句子向当前服务发起一次请求，不需要先选择媒体，不会写字幕或检查点；它会产生服务费用。预演和本地环境检查均不调用 API。
 
-只有 Gemini Vertex 或 Google Cloud Speech 需要 Google 项目与认证。自定义翻译服务不读取残留的 Gemini backend、项目或凭据文件设置。
+0.3.0 起所有翻译服务均为纯 API Key 模式，不再依赖 Google Cloud 项目或凭据文件。
 
 ## CLI 与配置
 
@@ -69,7 +72,7 @@ Gemini 测试读取 `GEMINI_API_KEY` / `GOOGLE_API_KEY`。测试模式只请求�
 
 ## 缓存与扩展
 
-主流水线和翻译器共享同一个翻译身份标识，包含原文哈希、显式指定的字幕编码、协议、规范化 API 地址、模型、语言、提示词版本和输出相关参数。Vertex 另包含项目与区域。Key、变量名和超时不进入缓存标识，轮换 Key 不触发重新翻译。更改同一 SRT 的显式编码会重新翻译，避免复用按其他编码解析的结果。
+主流水线和翻译器共享同一个翻译身份标识，包含原文哈希、显式指定的字幕编码、协议、规范化 API 地址、模型、语言、提示词版本和输出相关参数。Key、变量名和超时不进入缓存标识，轮换 Key 不触发重新翻译。更改同一 SRT 的显式编码会重新翻译，避免复用按其他编码解析的结果。
 
 更换地址或协议后重新翻译，保留可复用的原文；旧成品按已有备份规则处理。旧版本译文与检查点因标识升级不会盲目复用。
 

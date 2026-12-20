@@ -107,7 +107,7 @@ class ProviderConfigurationTests(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 normalize_base_url(url)
 
-    def test_cache_separates_endpoints_protocols_and_vertex_projects(self):
+    def test_cache_separates_endpoints_protocols_and_rejects_vertex(self):
         custom = dict(translation_provider="openai_compatible", api_base_url="https://example.com/v1", model="same-model")
         first = translation_identity(options(**custom), "source")
         for change in ({"api_base_url": "https://other.example/v1"}, {"api_base_url": "https://example.com/other"},
@@ -116,11 +116,18 @@ class ProviderConfigurationTests(unittest.TestCase):
         self.assertEqual(first, translation_identity(options(**{**custom, "api_base_url": "https://example.com/v1/",
                                                                "custom_api_key_env": "ANOTHER_KEY"}), "source"))
         self.assertNotEqual(first, translation_identity(options(model="same-model"), "source"))
-        vertex = dict(gemini_backend="vertex", model="same-model", project="one")
-        self.assertNotEqual(translation_identity(options(**vertex), "source"),
-                            translation_identity(options(**{**vertex, "project": "two"}), "source"))
-        self.assertNotEqual(translation_identity(options(**vertex), "source"),
-                            translation_identity(options(**{**vertex, "location": "us-central1"}), "source"))
+        with self.assertRaises(ValueError):
+            TranslationConfig.from_values(dict(gemini_backend="vertex", model="same-model"))
+
+    def test_openai_presets_and_redact_cover_major_vendors(self):
+        from model_config import OPENAI_API_PRESETS, detect_openai_preset
+        self.assertEqual(detect_openai_preset("https://api.deepseek.com/v1/"), "deepseek")
+        self.assertEqual(detect_openai_preset("https://dashscope.aliyuncs.com/compatible-mode/v1"), "dashscope")
+        self.assertEqual(detect_openai_preset("http://localhost:11434/v1"), "ollama")
+        self.assertEqual(detect_openai_preset("https://my-gateway.example/v1"), "custom")
+        self.assertIn("openrouter", OPENAI_API_PRESETS)
+        env = {"DEEPSEEK_API_KEY": "ds-secret-1", "DASHSCOPE_API_KEY": "dash-secret-2", "OPENROUTER_API_KEY": "or-secret-3"}
+        self.assertEqual(redact("err ds-secret-1 dash-secret-2 or-secret-3", env), "err [REDACTED] [REDACTED] [REDACTED]")
 
     def test_custom_credential_is_independent_and_has_documented_precedence(self):
         cfg = TranslationConfig.from_values(dict(translation_provider="openai_compatible", model="test", api_base_url="https://example.com"))
@@ -370,8 +377,7 @@ class TranslationWorkflowTests(unittest.TestCase):
             source = Path(tmp) / "source.srt"
             source.write_text(SRT, encoding="utf-8")
             values = dict(input=str(source), translation_provider="openai_compatible", model="local-model",
-                          api_base_url=api.url, custom_api_key="custom-secret", api_key="gemini-secret",
-                          gemini_backend="vertex", credentials="missing.json")
+                          api_base_url=api.url, custom_api_key="custom-secret", api_key="gemini-secret")
             cmd, env = gui_support.build_command(values)
             self.assertNotIn("--project=", cmd)
             self.assertIn("--translation_provider=openai_compatible", cmd)

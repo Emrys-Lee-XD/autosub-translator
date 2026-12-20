@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Optional, List
 from contextlib import nullcontext
 from batch_lock import batch_locks
-from model_config import DEFAULT_MODEL, DEFAULT_LOCATION
-from language_config import language_tag, output_path, source_path, SPEECH_CODES
+from model_config import DEFAULT_MODEL
+from language_config import language_tag, output_path, source_path
 from version import __version__
 from translation_config import (PROVIDERS, RESPONSE_FORMATS, CUSTOM_KEY_ENV, TranslationConfig,
                                 configure_stdio, credential_environment, redact)
@@ -257,60 +257,33 @@ def cleanup_workspace(video: Path, work_dir: Path) -> bool:
         pass
     return True
 
-def gcs_upload(bucket: str, object_name: str, local_file: Path) -> None:
-    from google.cloud import storage
-
-    Log.info(f"Uploading to GCS: gs://{bucket}/{object_name}")
-    if not local_file.exists(): raise FileNotFoundError(local_file)
-    client = storage.Client(project=os.environ.get("GOOGLE_CLOUD_PROJECT") or None)
-    b = client.bucket(bucket)
-    blob = b.blob(object_name)
-    blob.chunk_size = 256 * 1024 * 1024
-    blob.upload_from_filename(str(local_file))
-
-def gcs_delete(bucket: str, object_name: str) -> None:
-    try:
-        from google.cloud import storage
-
-        client = storage.Client(project=os.environ.get("GOOGLE_CLOUD_PROJECT") or None)
-        blob = client.bucket(bucket).blob(object_name)
-        blob.delete()
-    except Exception as e:
-        Log.warn(f"Could not delete temporary GCS object gs://{bucket}/{object_name}: {e}")
-
-def call_sub_py(script_dir: Path, method: str, input_path: str, out_srt: Path, 
+def call_sub_py(script_dir: Path, method: str, input_path: str, out_srt: Path,
                 timeout_hours: float, whisper_model: str, device: str, compute_type: str,
                 hallucination_filter: str, dedupe_window_seconds: float, initial_prompt: str,
                 local_timeout_minutes: int, dry_run: bool) -> None:
-    cmd = [sys.executable, "sub.py", "--method", method, "--input", input_path, "--out", str(out_srt)]
-    if method == "google":
-        cmd.extend(["--timeout_hours", str(timeout_hours)])
-    else:
-        cmd.extend([
-            "--model_size", whisper_model,
-            "--device", device,
-            "--compute_type", compute_type,
-            "--hallucination_filter", hallucination_filter,
-            "--dedupe_window_seconds", str(dedupe_window_seconds),
-        ])
-        if initial_prompt:
-            cmd.extend(["--initial_prompt", initial_prompt])
-
-    if method == "local":
-        timeout_seconds = local_timeout_minutes * 60 if local_timeout_minutes else None
-    else:
-        timeout_seconds = int(timeout_hours * 3600) + 600
-    
+    if method != "local":
+        raise ValueError("0.3.0 已移除 Google Cloud Speech，仅支持本地 Whisper 识别（method='local'）。")
+    cmd = [
+        sys.executable, "sub.py", "--method", "local", "--input", input_path, "--out", str(out_srt),
+        "--model_size", whisper_model,
+        "--device", device,
+        "--compute_type", compute_type,
+        "--hallucination_filter", hallucination_filter,
+        "--dedupe_window_seconds", str(dedupe_window_seconds),
+    ]
+    if initial_prompt:
+        cmd.extend(["--initial_prompt", initial_prompt])
+    timeout_seconds = local_timeout_minutes * 60 if local_timeout_minutes else None
     run(cmd, cwd=script_dir, dry_run=dry_run, timeout_seconds=timeout_seconds)
 
 
 def call_gemini_py(script_dir: Path, in_srt: Path, out_srt: Path,
-                   project: str, location: str, model: str,
-                   batch: int, sleep: float, timeout_minutes: int, checkpoint: Path, dry_run: bool) -> None:
+                   model: str, batch: int, sleep: float, timeout_minutes: int,
+                   checkpoint: Path, dry_run: bool) -> None:
     cmd = [
         sys.executable, "gemini.py",
         "--in", str(in_srt), "--out", str(out_srt),
-        "--project", project, "--location", location, "--model", model,
+        "--model", model,
         "--batch", str(batch), "--sleep", str(sleep), "--checkpoint", str(checkpoint),
     ]
     run(cmd, cwd=script_dir, dry_run=dry_run, timeout_seconds=timeout_minutes * 60)
@@ -379,12 +352,6 @@ def process_one(video: Path, args, script_dir: Path, state_path: Path, log_path:
                 append_log(log_path, video, "invalid_existing_ja", ja_srt=str(ja_out))
                 return 1
 
-    gcs_object = None
-    gcs_uri = None
-    if args.stt_mode == "cloud":
-        gcs_object = f"autosub/{path_fingerprint(video)}/{uuid.uuid4().hex}/{stem}.stt.wav"
-        gcs_uri = f"gs://{args.bucket}/{gcs_object}"
-
     duration = ffprobe_duration_seconds(video)
     local_args = argparse.Namespace(**vars(args))
 
@@ -392,7 +359,7 @@ def process_one(video: Path, args, script_dir: Path, state_path: Path, log_path:
     Log.info(f"Processing: {Log.BOLD}{video.name}{Log.RESET}")
     Log.info(f"Location:   {base_dir}")
     if duration: Log.info(f"Duration:   {duration/60:.1f} min")
-    Log.info(f"Mode:       STT={local_args.stt_mode} | Device={local_args.device}")
+    Log.info(f"Mode:       STT=local | Device={local_args.device}")
     print("-" * 60)
 
     if local_args.dry_run:
@@ -403,18 +370,13 @@ def process_one(video: Path, args, script_dir: Path, state_path: Path, log_path:
 
         Log.step("Step 1/4: Audio Extraction (FFmpeg)")
         run([sys.executable, "ffmpeg_only.py", str(video), "--out_dir", str(work_dir)], cwd=script_dir, dry_run=True)
-        Log.step(f"Step 2/4: Speech-to-Text ({local_args.stt_mode.upper()})")
-        if local_args.stt_mode == "cloud":
-            Log.info(f"[dry-run] would upload audio to {gcs_uri}")
-            call_sub_py(script_dir, "google", gcs_uri, ja_tmp, local_args.stt_timeout_hours,
-                        "", "", "", "off", 0, "", 0, True)
-        else:
-            call_sub_py(script_dir, "local", str(wav_file), ja_tmp, 0,
-                        local_args.whisper_model, local_args.device, local_args.compute_type,
-                        local_args.hallucination_filter, local_args.dedupe_window_seconds,
-                        local_args.initial_prompt, local_args.local_stt_timeout_minutes, True)
+        Log.step("Step 2/4: Speech-to-Text (LOCAL)")
+        call_sub_py(script_dir, "local", str(wav_file), ja_tmp, 0,
+                    local_args.whisper_model, local_args.device, local_args.compute_type,
+                    local_args.hallucination_filter, local_args.dedupe_window_seconds,
+                    local_args.initial_prompt, local_args.local_stt_timeout_minutes, True)
         Log.step("Step 3/4: AI Translation (Gemini)")
-        call_gemini_py(script_dir, ja_tmp, bi_tmp, local_args.project, local_args.location,
+        call_gemini_py(script_dir, ja_tmp, bi_tmp,
                        local_args.model, local_args.batch, local_args.sleep,
                        local_args.translate_timeout_minutes, checkpoint, True)
         Log.step("Step 4/4: Finalizing")
@@ -438,7 +400,7 @@ def process_one(video: Path, args, script_dir: Path, state_path: Path, log_path:
         update_progress(state_path, video, status="running", stage="audio", wav=str(wav_file))
         append_log(log_path, video, "audio_done", wav=str(wav_file))
         
-        Log.step(f"Step 2/4: Speech-to-Text ({local_args.stt_mode.upper()})")
+        Log.step("Step 2/4: Speech-to-Text (LOCAL)")
         ja_tmp = work_dir / f"{stem}.ja.srt"
 
         generated_ja = False
@@ -451,19 +413,11 @@ def process_one(video: Path, args, script_dir: Path, state_path: Path, log_path:
             stt_success = False
             for attempt in range(1, local_args.retries + 1):
                 try:
-                    if local_args.stt_mode == "cloud":
-                        gcs_upload(local_args.bucket, gcs_object, wav_file)
-                        try:
-                            call_sub_py(script_dir, "google", gcs_uri, ja_tmp, local_args.stt_timeout_hours,
-                                        "", "", "", "off", 0, "", 0, local_args.dry_run)
-                        finally:
-                            gcs_delete(local_args.bucket, gcs_object)
-                    else:
-                        call_sub_py(script_dir, "local", str(wav_file), ja_tmp, 0,
-                                    local_args.whisper_model, local_args.device, local_args.compute_type,
-                                    local_args.hallucination_filter, local_args.dedupe_window_seconds,
-                                    local_args.initial_prompt, local_args.local_stt_timeout_minutes,
-                                    local_args.dry_run)
+                    call_sub_py(script_dir, "local", str(wav_file), ja_tmp, 0,
+                                local_args.whisper_model, local_args.device, local_args.compute_type,
+                                local_args.hallucination_filter, local_args.dedupe_window_seconds,
+                                local_args.initial_prompt, local_args.local_stt_timeout_minutes,
+                                local_args.dry_run)
 
                     stt_success = True
                     generated_ja = True
@@ -514,7 +468,7 @@ def process_one(video: Path, args, script_dir: Path, state_path: Path, log_path:
             try:
                 update_progress(state_path, video, status="running", stage="translate", checkpoint=str(checkpoint), attempt=attempt)
                 append_log(log_path, video, "translate_start", attempt=attempt, checkpoint=str(checkpoint))
-                call_gemini_py(script_dir, ja_for_translate, bi_tmp, local_args.project, local_args.location, local_args.model, local_args.batch, local_args.sleep, local_args.translate_timeout_minutes, checkpoint, local_args.dry_run)
+                call_gemini_py(script_dir, ja_for_translate, bi_tmp, local_args.model, local_args.batch, local_args.sleep, local_args.translate_timeout_minutes, checkpoint, local_args.dry_run)
                 if not translation_matches_source(ja_for_translate, bi_tmp):
                     raise RuntimeError(f"Translation output failed bilingual SRT validation: {bi_tmp}")
                 Log.success("Translation Complete")
@@ -601,9 +555,6 @@ def main():
     ap.add_argument("input", nargs="?", help="Video file, SRT file or directory")
     ap.add_argument("--config", type=Path, default=SETTINGS_PATH, help="JSON configuration file")
     ap.add_argument("--no_config", action="store_true", help="use command-line settings without loading a config file")
-    ap.add_argument("--bucket")
-    ap.add_argument("--project", default="")
-    ap.add_argument("--gemini_backend", choices=["developer", "vertex"], default="developer")
     ap.add_argument("--translation_provider", choices=PROVIDERS, default="gemini")
     ap.add_argument("--api_base_url", default="")
     ap.add_argument("--custom_api_key_env", default=CUSTOM_KEY_ENV)
@@ -614,8 +565,6 @@ def main():
                     help="input SRT encoding; auto prefers UTF-8 and rejects ambiguous GB18030/Big5")
     ap.add_argument("--target_language", default="zh-CN")
     ap.add_argument("--output_mode", choices=["bilingual", "translated"], default="bilingual")
-    ap.add_argument("--cloud_language_code", default="")
-    ap.add_argument("--stt_mode", choices=["cloud", "local"], default="local")
     ap.add_argument("--whisper_model", default="large-v3")
     ap.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"])
     ap.add_argument("--compute_type", default="default")
@@ -624,9 +573,7 @@ def main():
     ap.add_argument("--initial_prompt", default="")
     ap.add_argument("--local_stt_timeout_minutes", type=non_negative_int, default=0,
                     help="0 disables the local Whisper timeout")
-    ap.add_argument("--location", default=DEFAULT_LOCATION)
     ap.add_argument("--model", default=DEFAULT_MODEL)
-    ap.add_argument("--stt_timeout_hours", type=positive_float, default=3.0)
     ap.add_argument("--batch", type=positive_int, default=20)
     ap.add_argument("--sleep", type=non_negative_float, default=1.0)
     ap.add_argument("--translate_timeout_minutes", type=positive_int, default=10)
@@ -647,7 +594,7 @@ def main():
     ap.add_argument("--retries", type=positive_int, default=3)
 
     config_values = {key: value for key, value in config.items()
-                     if key not in {"api_key", "custom_api_key", "credentials", "existing", "keep_workspace"} and key in CONFIG_DEFAULTS}
+                     if key not in {"api_key", "custom_api_key", "existing", "keep_workspace"} and key in CONFIG_DEFAULTS}
     ap.set_defaults(**config_values)
 
     args = ap.parse_args()
@@ -667,8 +614,6 @@ def main():
         args.retry_no_text = config["existing"] == "retry_no_text"
     if config["keep_workspace"] and not args.always_cleanup:
         args.keep_workspace = True
-    if config["credentials"].strip() and not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
-        os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = config["credentials"].strip()
     os.environ.update(credential_environment(translation, config))
     try:
         args.source_language = language_tag(args.source_language, allow_auto=True)
@@ -682,19 +627,6 @@ def main():
         ap.error(f"input does not exist: {inp}")
     if inp.is_file() and inp.suffix.lower() not in VIDEO_EXTS | {".srt"}:
         ap.error(f"unsupported video extension: {inp.suffix or '(none)'}")
-    needs_stt = inp.suffix.lower() != ".srt"
-    if args.turbo and needs_stt and args.stt_mode == "cloud":
-        ap.error("Turbo requires local Whisper; use --no_turbo for Cloud Speech")
-    if needs_stt and args.stt_mode == "cloud":
-        if not args.project or not args.bucket:
-            ap.error("cloud speech requires --project and --bucket")
-        if args.source_language == "auto" and not args.cloud_language_code:
-            ap.error("cloud speech with auto source requires --cloud_language_code")
-        if not args.cloud_language_code:
-            args.cloud_language_code = SPEECH_CODES.get(args.source_language, args.source_language)
-        os.environ["GOOGLE_CLOUD_PROJECT"] = args.project
-    if translation.vertex and (not args.project or not args.location):
-        ap.error("Vertex translation requires --project and --location")
     progress_root = inp if inp.is_dir() else inp.parent
     state_path = progress_root / ".autosub_state.json"
     log_path = progress_root / ".autosub_progress.jsonl"
@@ -723,7 +655,7 @@ def main():
                 ap.error(f"multiple videos would write the same output: {output_targets[target_key]} and {video}")
             output_targets[target_key] = video
 
-    if args.stt_mode == "local" and args.device == "cpu":
+    if args.device == "cpu":
         if args.compute_type == "float16":
             args.compute_type = "int8"
 

@@ -9,9 +9,6 @@ LANGUAGES = {
     "ja": "日语", "en": "英语", "zh-CN": "简体中文", "zh-TW": "繁体中文",
     "ko": "韩语", "fr": "法语", "de": "德语", "it": "意大利语", "es": "西班牙语",
 }
-SPEECH_CODES = {"ja": "ja-JP", "en": "en-US", "zh-CN": "cmn-Hans-CN",
-                "zh-TW": "cmn-Hant-TW", "ko": "ko-KR", "fr": "fr-FR",
-                "de": "de-DE", "it": "it-IT", "es": "es-ES"}
 PROMPT_VERSION = 2
 OUTPUT_VERSION = 1
 
@@ -59,18 +56,17 @@ def identity(data):
 
 
 def stt_identity(args):
-    mode = getattr(args, "stt_mode", "local")
-    fields = {"version": 1, "mode": mode, "language": getattr(args, "source_language", "auto")}
-    if mode == "local":
-        fields.update(model=getattr(args, "whisper_model", "large-v3"),
-                      device=getattr(args, "device", "auto"),
-                      compute_type=getattr(args, "compute_type", "default"),
-                      hallucination_filter=getattr(args, "hallucination_filter", "off"),
-                      dedupe_window_seconds=getattr(args, "dedupe_window_seconds", 0.1),
-                      initial_prompt=getattr(args, "initial_prompt", ""))
-    else:
-        fields.update(bucket=getattr(args, "bucket", ""), project=getattr(args, "project", ""),
-                      cloud_language_code=getattr(args, "cloud_language_code", ""))
+    fields = {
+        "version": 1,
+        "mode": "local",
+        "language": getattr(args, "source_language", "auto"),
+        "model": getattr(args, "whisper_model", "large-v3"),
+        "device": getattr(args, "device", "auto"),
+        "compute_type": getattr(args, "compute_type", "default"),
+        "hallucination_filter": getattr(args, "hallucination_filter", "off"),
+        "dedupe_window_seconds": getattr(args, "dedupe_window_seconds", 0.1),
+        "initial_prompt": getattr(args, "initial_prompt", ""),
+    }
     return identity(fields)
 
 
